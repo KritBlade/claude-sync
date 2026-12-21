@@ -1,4 +1,4 @@
-# ccsync v1.17.2-patch3 - wrapper around claude-sync and antigravity-sync, which sync ~/.claude and Antigravity's
+# ccsync v1.17.2-patch4 - wrapper around claude-sync and antigravity-sync, which sync ~/.claude and Antigravity's
 # conversations through the same encrypted cloud storage
 #
 #   ccsync pull     -> claude-sync pull, then apply the other machine's deletions, then claude-sync rebuild-history,
@@ -50,7 +50,7 @@
 # file as history.jsonl.bak. It only ever adds entries, and it runs after the deletions so removed sessions add
 # none.
 
-$CcsyncVersion = 'v1.17.2-patch3'
+$CcsyncVersion = 'v1.17.2-patch4'
 $ConfirmAbove = 20
 $ConfirmSharePercent = 25
 # claude-sync writes the remote side of a conflict to "<path>.conflict.<timestamp>" and finds those files again
@@ -278,6 +278,7 @@ function Write-PathList {
 # Applies the other machine's deletions to this machine after a pull (see the header). Never throws.
 function Invoke-DeletionSync {
     param([string]$SyncBinary, [bool]$IsDryRun)
+    Write-Host "> claude-sync diff" -ForegroundColor DarkGray
     $diffLines = @(& $SyncBinary diff 2>&1 | ForEach-Object { "$_" })
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "ccsync: deletions not applied: claude-sync diff failed (exit $LASTEXITCODE): $($diffLines -join ' | ')"

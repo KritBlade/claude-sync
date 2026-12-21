@@ -146,6 +146,7 @@ for IMPL in $IMPLEMENTATIONS; do
     assert_output_has 'no hash recorded in state.json'
     assert_output_has 'left 1 conflict copy'
     assert_output_has 'kept 1 file(s) the other machine deleted'
+    assert_output_has '> claude-sync diff'
     assert_calls 'pull;diff;rebuild-history;antigravity-sync pull --stop-antigravity'
     assert_exit_code 0
 
@@ -231,7 +232,7 @@ for IMPL in $IMPLEMENTATIONS; do
     new_fixture 100 'projects/p1/s1/kept.jsonl|edited here|other'
     run_ccsync version
     assert_calls '--version;antigravity-sync version'
-    assert_output_has 'ccsync v1.17.2-patch3'
+    assert_output_has 'ccsync v1.17.2-patch4'
 
     SCENARIO=passthrough
     new_fixture 100 'projects/p1/s1/kept.jsonl|edited here|other'

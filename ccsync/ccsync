@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ccsync v1.17.2-patch3 - wrapper around claude-sync and antigravity-sync, which sync ~/.claude and Antigravity's
+# ccsync v1.17.2-patch4 - wrapper around claude-sync and antigravity-sync, which sync ~/.claude and Antigravity's
 # conversations through the same encrypted cloud storage
 #
 #   ccsync pull     -> claude-sync pull, then apply the other machine's deletions, then claude-sync rebuild-history,
@@ -53,7 +53,7 @@
 
 set -uo pipefail
 
-CCSYNC_VERSION='v1.17.2-patch3'
+CCSYNC_VERSION='v1.17.2-patch4'
 CONFIRM_ABOVE=20
 CONFIRM_SHARE_PERCENT=25
 LIST_LIMIT=25
@@ -312,6 +312,7 @@ apply_deletions() {
     local diffExitCode syncedCount delCount editCount skipCount conflictCount errLine
     local needsConfirmation sharePercent trashDir movedList movedCount answer errorText
 
+    announce diff
     "$BIN" diff > "$diffFile" 2>&1
     diffExitCode=$?
     if [ "$diffExitCode" -ne 0 ]; then
