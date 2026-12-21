@@ -24,6 +24,9 @@ They cover:
 - **Windows test isolation** (`cmd/claude-sync/backup_test.go`, `internal/config/config_test.go`): tests set
   `USERPROFILE` as well as `HOME`, so they never touch the real `~/.claude`.
 - **Junctions skipped when listing files** (`internal/sync/state.go`).
+- **Change detection reuses recorded hashes** (`internal/sync/state.go`, `internal/sync/sync.go`): push, status,
+  diff and pull read a file only when its size or modification time no longer match its record in `state.json`
+  (`CurrentHash`), and push records the hash of the bytes it uploaded.
 - **The ccsync wrapper** (`ccsync/`): bash and PowerShell copies, their tests, `.gitattributes`, `.npmignore`.
   It runs claude-sync, then antigravity-sync.
 - **antigravity-sync** (`antigravity-sync/`): syncs Antigravity conversations through the same bucket, converting
@@ -62,8 +65,10 @@ Run these in the repository on one machine.
    ```
    If git stops on a conflict: fix the file, `git add <file>`, then `git rebase --continue`.
    `git rebase --abort` returns everything to how it was. Conflicts are most likely in
-   `internal/sync/paths.go` and `internal/sync/state.go`, where upstream's path mapping and this fork's
-   drive-letter and junction changes meet. Keep upstream's change and re-apply the fork's on top of it.
+   `internal/sync/paths.go`, `internal/sync/state.go` and `internal/sync/sync.go`, where upstream's path mapping
+   and change detection meet this fork's drive-letter, junction and recorded-hash changes. Keep upstream's change
+   and re-apply the fork's on top of it; any new place upstream compares a file with its record should call
+   `CurrentHash` rather than `HashFile`.
 4. **Test.** See "Testing on Windows" below. Compare against a clean run of the release tag: the same tests may
    fail on both, none may fail only on `main`. The root `go test ./...` does not include antigravity-sync, which
    is a separate module; if it no longer compiles, adapt its calls to the changed claude-sync package.
@@ -152,5 +157,6 @@ git fetch upstream --tags
 
 ## Sending fixes upstream
 
-Every fork commit upstream merges is one fewer to carry through each rebase. The junction fix and the Windows test
-isolation are general bugs and the best candidates for a pull request to `tawanorg/claude-sync`.
+Every fork commit upstream merges is one fewer to carry through each rebase. The junction fix, the Windows test
+isolation and the recorded-hash change detection fix general problems and are the best candidates for a pull
+request to `tawanorg/claude-sync`.

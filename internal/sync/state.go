@@ -295,6 +295,28 @@ func HashFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// settledRecordAge is how long after a file's recorded modification time its record must have been made for
+// CurrentHash to trust it. A write landing within the filesystem's timestamp granularity of the previous write can
+// leave the modification time unchanged; two seconds covers FAT, the coarsest filesystem ~/.claude is likely on.
+const settledRecordAge = 2 * time.Second
+
+// CurrentHash returns the SHA-256 of the file at fullPath. It returns record's hash without reading the file when
+// the file's size and modification time still equal the recorded ones and the record was made (record.Uploaded,
+// set when the file was last synced) more than settledRecordAge after that modification time. Otherwise, and for a
+// nil record, it reads and hashes the file.
+func CurrentHash(fullPath string, record *FileState) (string, error) {
+	if record != nil && record.Hash != "" && record.Uploaded.Sub(record.ModTime) > settledRecordAge {
+		info, err := os.Stat(fullPath)
+		if err != nil {
+			return "", err
+		}
+		if info.Size() == record.Size && info.ModTime().Equal(record.ModTime) {
+			return record.Hash, nil
+		}
+	}
+	return HashFile(fullPath)
+}
+
 // isWithin reports whether target is root itself or lives underneath it.
 // Both are cleaned first so ".." segments cannot slip through.
 func isWithin(root, target string) bool {
@@ -409,12 +431,12 @@ func (s *SyncState) DetectChanges(claudeDir string, syncPaths []string, excludeF
 	// Check for new or modified files
 	for relPath, info := range localFiles {
 		fullPath := filepath.Join(claudeDir, relPath)
-		hash, err := HashFile(fullPath)
+		existing := s.GetFile(relPath)
+		hash, err := CurrentHash(fullPath, existing)
 		if err != nil {
 			return nil, fmt.Errorf("failed to hash %s: %w", relPath, err)
 		}
 
-		existing := s.GetFile(relPath)
 		if existing == nil {
 			changes = append(changes, FileChange{
 				Path:      relPath,

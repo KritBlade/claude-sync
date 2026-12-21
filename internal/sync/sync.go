@@ -343,7 +343,7 @@ func (s *Syncer) Pull(ctx context.Context) (*SyncResult, error) {
 			if remoteObj.LastModified.After(stateFile.Uploaded) {
 				// Remote was updated after we last uploaded
 				// Check if local was also modified
-				localHash, _ := HashFile(filepath.Join(s.claudeDir, localPath))
+				localHash, _ := CurrentHash(filepath.Join(s.claudeDir, localPath), stateFile)
 				if localHash != stateFile.Hash {
 					// Conflict: both changed
 					result.Conflicts = append(result.Conflicts, localPath)
@@ -436,11 +436,19 @@ func (s *Syncer) Status(ctx context.Context) ([]FileChange, error) {
 func (s *Syncer) uploadFile(ctx context.Context, relativePath string) error {
 	fullPath := filepath.Join(s.claudeDir, relativePath)
 
+	// Stat before reading: a write that lands after the stat changes the size or modification time recorded below,
+	// so the next push reads the file again instead of trusting this record.
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		return fmt.Errorf("failed to stat file: %w", err)
+	}
+
 	// Read file
 	data, err := os.ReadFile(fullPath)
 	if err != nil {
 		return fmt.Errorf("failed to read file: %w", err)
 	}
+	hash := hashBytes(data)
 
 	// Replace machine-specific paths with portable tokens in session content
 	if IsPortableContentPath(relativePath) {
@@ -465,9 +473,7 @@ func (s *Syncer) uploadFile(ctx context.Context, relativePath string) error {
 		return fmt.Errorf("failed to upload: %w", err)
 	}
 
-	// Update state
-	info, _ := os.Stat(fullPath)
-	hash, _ := HashFile(fullPath)
+	// Record the hash of the bytes that were uploaded, with the size and time from before they were read
 	s.state.UpdateFile(relativePath, info, hash)
 	s.state.MarkUploaded(relativePath)
 
@@ -748,7 +754,7 @@ func (s *Syncer) PreviewPull(ctx context.Context) (*PullPreview, error) {
 			// Check if remote is newer than our last known state
 			if remoteObj.LastModified.After(stateFile.Uploaded) {
 				// Remote was updated after we last uploaded
-				localHash, _ := HashFile(filepath.Join(s.claudeDir, localPath))
+				localHash, _ := CurrentHash(filepath.Join(s.claudeDir, localPath), stateFile)
 				if localHash != stateFile.Hash {
 					// Conflict: both changed
 					preview.WouldConflict = append(preview.WouldConflict, fp)
@@ -824,7 +830,7 @@ func (s *Syncer) Diff(ctx context.Context) ([]DiffEntry, error) {
 		} else {
 			stateFile := s.state.GetFile(relPath)
 			if stateFile != nil {
-				localHash, _ := HashFile(filepath.Join(s.claudeDir, relPath))
+				localHash, _ := CurrentHash(filepath.Join(s.claudeDir, relPath), stateFile)
 				if localHash != stateFile.Hash || remoteObj.LastModified.After(stateFile.Uploaded) {
 					entries = append(entries, DiffEntry{
 						Path:       relPath,
