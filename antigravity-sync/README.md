@@ -51,8 +51,11 @@ the receiving device has no folder for is left as it is and reported.
 ## Safety
 
 - **Pull needs Antigravity closed**, because it replaces files Antigravity holds open. It refuses while the
-  Antigravity app or an agy hub using `~/.gemini/antigravity` is running. `--stop-antigravity` stops the hub that
-  editor extensions start (the extension starts it again); the app must be closed by hand. Push reads
+  Antigravity app or an agy hub using `~/.gemini/antigravity` is running; the app must be closed by hand.
+  `--stop-antigravity` (ccsync always passes it) stops the hubs editor extensions start, and a hub that an open
+  panel starts again during the pull does not stop it. A hub lists only the conversations it found when it
+  started, so after a pull that changed files `--stop-antigravity` stops the hubs once more, and the panel's
+  restart lists the pulled conversations; without the flag, restart Antigravity to see them. Push reads
   conversations through SQLite and can run while Antigravity is open.
 - **Change detection** compares each file with what was last synced. A conversation is compared by its rows, so
   Antigravity opening it (which rewrites the file's header) does not count as a change.

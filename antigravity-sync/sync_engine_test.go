@@ -131,13 +131,14 @@ func (device *testDevice) read(t *testing.T, relativePath string) string {
 	return string(data)
 }
 
-func (device *testDevice) pull(t *testing.T, options runOptions) {
+func (device *testDevice) pull(t *testing.T, options runOptions) runSummary {
 	t.Helper()
 	device.output.Reset()
 	summary, err := device.engine.pull(context.Background(), options)
 	if err != nil || summary.failures != 0 {
 		t.Fatalf("pull: %v (failures %d)\n%s", err, summary.failures, device.output)
 	}
+	return summary
 }
 
 func (device *testDevice) push(t *testing.T, options runOptions) {
@@ -315,6 +316,31 @@ func TestDeletionsMoveToTheTrashAndRespectTheGuards(t *testing.T) {
 	}
 	if _, err := os.Stat(mac.path(projectPath)); err != nil {
 		t.Errorf("project file removed after an empty-bucket pull: %v", err)
+	}
+}
+
+// A pull reports how many files it changed on this device, which decides whether the agy hub is restarted.
+func TestPullCountsTheFilesItChangesHere(t *testing.T) {
+	_, windows, mac := newTwoDevices(t)
+	seedWindowsConversation(t, windows)
+	windows.push(t, runOptions{})
+
+	if summary := mac.pull(t, runOptions{isDryRun: true}); summary.changedLocalFiles != 0 {
+		t.Errorf("dry run changed %d file(s)", summary.changedLocalFiles)
+	}
+	if summary := mac.pull(t, runOptions{}); summary.changedLocalFiles != len(mac.engine.state.Files) {
+		t.Errorf("first pull changed %d file(s), expected all %d synced files", summary.changedLocalFiles, len(mac.engine.state.Files))
+	}
+	if summary := mac.pull(t, runOptions{}); summary.changedLocalFiles != 0 {
+		t.Errorf("pull with nothing new changed %d file(s)", summary.changedLocalFiles)
+	}
+
+	if err := os.Remove(windows.path(notesPath)); err != nil {
+		t.Fatal(err)
+	}
+	windows.push(t, runOptions{})
+	if summary := mac.pull(t, runOptions{}); summary.changedLocalFiles != 1 {
+		t.Errorf("pull that moves one file to the trash changed %d file(s)", summary.changedLocalFiles)
 	}
 }
 

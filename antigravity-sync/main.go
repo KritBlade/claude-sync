@@ -95,6 +95,9 @@ func run(arguments []string, out, errorOut io.Writer) int {
 			}
 		}
 		summary, err = engine.pull(ctx, options)
+		if err == nil && !options.isDryRun && summary.changedLocalFiles > 0 {
+			refreshAntigravityAfterPull(*shouldStopAntigravity, out)
+		}
 	case "push":
 		summary, err = engine.push(ctx, options)
 	}

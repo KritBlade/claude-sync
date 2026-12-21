@@ -52,6 +52,8 @@ type runOptions struct {
 // the others and the caller exits non-zero.
 type runSummary struct {
 	failures int
+	// changedLocalFiles counts the files a pull wrote into, or moved out of, ~/.gemini on this device.
+	changedLocalFiles int
 }
 
 func remoteKey(relativePath string) string { return remotePrefix + relativePath + ".age" }
@@ -195,7 +197,7 @@ func (engine *syncEngine) pull(ctx context.Context, options runOptions) (runSumm
 	var adoptedAsConflict []string
 	var listLock sync.Mutex
 
-	failures := runConcurrently(plan.downloads, func(relativePath string) error {
+	downloadFailures := runConcurrently(plan.downloads, func(relativePath string) error {
 		hash, unknownTokens, err := engine.downloadTo(ctx, relativePath, engine.localPath(relativePath))
 		if err != nil {
 			return err
@@ -204,6 +206,8 @@ func (engine *syncEngine) pull(ctx context.Context, options runOptions) (runSumm
 		engine.record(relativePath, hash, remote[relativePath].ETag)
 		return nil
 	})
+	failures := downloadFailures
+	summary.changedLocalFiles = len(plan.downloads) - downloadFailures
 	failures += runConcurrently(plan.adoptions, func(relativePath string) error {
 		temporaryDirectory, err := os.MkdirTemp(engine.stateDirectory, "adopt-")
 		if err != nil {
@@ -249,6 +253,7 @@ func (engine *syncEngine) pull(ctx context.Context, options runOptions) (runSumm
 			failures++
 			continue
 		}
+		summary.changedLocalFiles++
 		delete(engine.state.Files, relativePath)
 	}
 	for _, relativePath := range plan.forgotten {
