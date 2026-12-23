@@ -78,10 +78,9 @@ claude-sync's `go.mod`. A root `go test ./...` does not include it.
 cd antigravity-sync
 go test ./...
 ANTIGRAVITY_SYNC_SAMPLE_DATABASE=/path/to/windows/conversation.db go test -run Real -v ./...   # optional, real data
-V=$(git describe --tags --always --dirty)
-GOOS=darwin  GOARCH=arm64 go build -ldflags "-s -w -X main.version=$V" -o bin/antigravity-sync-darwin-arm64 .
-GOOS=windows GOARCH=amd64 go build -ldflags "-s -w -X main.version=$V" -o bin/antigravity-sync-windows-amd64.exe .
 ```
+
+The builds to install, and where they go, are under "Building and installing" in `../Upgrade-local.md`.
 
 It depends on Antigravity's own storage, which Antigravity can change in any release: the folder layout above,
 conversations as SQLite files with protobuf blobs, and the workspace URI in `trajectory_metadata_blob`. A protobuf

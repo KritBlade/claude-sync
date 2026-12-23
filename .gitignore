@@ -1,7 +1,9 @@
-# Binaries (but keep npm wrapper)
+# Builds and install copies in bin/ (the npm wrapper bin/claude-sync.js stays tracked)
 bin/claude-sync
 bin/claude-sync.exe
 bin/claude-sync-*
+bin/antigravity-sync-*
+bin/ccsync*
 
 # Root-level build output. `make build` targets ./bin, but a plain
 # `go build -o claude-sync ./cmd/claude-sync` drops a ~55MB binary here,
