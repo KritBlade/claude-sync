@@ -25,8 +25,10 @@ They cover:
   `USERPROFILE` as well as `HOME`, so they never touch the real `~/.claude`.
 - **Junctions skipped when listing files** (`internal/sync/state.go`).
 - **Change detection reuses recorded hashes** (`internal/sync/state.go`, `internal/sync/sync.go`): push, status,
-  diff and pull read a file only when its size or modification time no longer match its record in `state.json`
-  (`CurrentHash`), and push records the hash of the bytes it uploaded.
+  diff and pull read a file only when its size or modification time no longer match its record in `state.json`,
+  or the record was made within two seconds of that modification time (`SyncState.CurrentHash`). A pulled file is
+  recorded that way, so it is read once more; when its content still matches, its record gets `hash_verified_at`,
+  which push and pull save. Push records the hash of the bytes it uploaded.
 - **The ccsync wrapper** (`ccsync/`): bash and PowerShell copies, their tests, `.gitattributes`, `.npmignore`.
   It runs claude-sync, then antigravity-sync.
 - **antigravity-sync** (`antigravity-sync/`): syncs Antigravity conversations through the same bucket, converting
@@ -68,7 +70,7 @@ Run these in the repository on one machine.
    `internal/sync/paths.go`, `internal/sync/state.go` and `internal/sync/sync.go`, where upstream's path mapping
    and change detection meet this fork's drive-letter, junction and recorded-hash changes. Keep upstream's change
    and re-apply the fork's on top of it; any new place upstream compares a file with its record should call
-   `CurrentHash` rather than `HashFile`.
+   `SyncState.CurrentHash` rather than `HashFile`.
 4. **Test.** See "Testing on Windows" below. Compare against a clean run of the release tag: the same tests may
    fail on both, none may fail only on `main`. The root `go test ./...` does not include antigravity-sync, which
    is a separate module; if it no longer compiles, adapt its calls to the changed claude-sync package.

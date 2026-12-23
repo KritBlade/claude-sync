@@ -186,6 +186,12 @@ func (s *Syncer) Push(ctx context.Context) (*SyncResult, error) {
 	}
 
 	if len(changes) == 0 {
+		// Records DetectChanges confirmed by reading their files are kept, so the next run need not read them
+		if s.state.HasUnsavedVerifications() {
+			if err := s.state.Save(); err != nil {
+				return result, fmt.Errorf("failed to save state: %w", err)
+			}
+		}
 		s.progress(ProgressEvent{Action: "scan", Complete: true})
 		return result, nil
 	}
@@ -343,7 +349,7 @@ func (s *Syncer) Pull(ctx context.Context) (*SyncResult, error) {
 			if remoteObj.LastModified.After(stateFile.Uploaded) {
 				// Remote was updated after we last uploaded
 				// Check if local was also modified
-				localHash, _ := CurrentHash(filepath.Join(s.claudeDir, localPath), stateFile)
+				localHash, _ := s.state.CurrentHash(localPath, filepath.Join(s.claudeDir, localPath))
 				if localHash != stateFile.Hash {
 					// Conflict: both changed
 					result.Conflicts = append(result.Conflicts, localPath)
@@ -754,7 +760,7 @@ func (s *Syncer) PreviewPull(ctx context.Context) (*PullPreview, error) {
 			// Check if remote is newer than our last known state
 			if remoteObj.LastModified.After(stateFile.Uploaded) {
 				// Remote was updated after we last uploaded
-				localHash, _ := CurrentHash(filepath.Join(s.claudeDir, localPath), stateFile)
+				localHash, _ := s.state.CurrentHash(localPath, filepath.Join(s.claudeDir, localPath))
 				if localHash != stateFile.Hash {
 					// Conflict: both changed
 					preview.WouldConflict = append(preview.WouldConflict, fp)
@@ -830,7 +836,7 @@ func (s *Syncer) Diff(ctx context.Context) ([]DiffEntry, error) {
 		} else {
 			stateFile := s.state.GetFile(relPath)
 			if stateFile != nil {
-				localHash, _ := CurrentHash(filepath.Join(s.claudeDir, relPath), stateFile)
+				localHash, _ := s.state.CurrentHash(relPath, filepath.Join(s.claudeDir, relPath))
 				if localHash != stateFile.Hash || remoteObj.LastModified.After(stateFile.Uploaded) {
 					entries = append(entries, DiffEntry{
 						Path:       relPath,

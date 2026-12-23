@@ -21,6 +21,8 @@ type FileState struct {
 	Size     int64     `json:"size"`
 	ModTime  time.Time `json:"mod_time"`
 	Uploaded time.Time `json:"uploaded,omitempty"`
+	// HashVerifiedAt is when CurrentHash last read the file at this Size and ModTime and found this Hash.
+	HashVerifiedAt time.Time `json:"hash_verified_at,omitzero"`
 }
 
 type SyncState struct {
@@ -36,6 +38,8 @@ type SyncState struct {
 	// savePath is the custom path to save state to (if set)
 	savePath string     `json:"-"`
 	mu       sync.Mutex `json:"-"`
+	// hasUnsavedVerifications is true when CurrentHash updated a record that Save has not written yet.
+	hasUnsavedVerifications bool
 }
 
 func LoadState() (*SyncState, error) {
@@ -211,6 +215,9 @@ func (s *SyncState) Save() error {
 		return fmt.Errorf("failed to write state: %w", err)
 	}
 
+	s.mu.Lock()
+	s.hasUnsavedVerifications = false
+	s.mu.Unlock()
 	return nil
 }
 
@@ -300,21 +307,65 @@ func HashFile(path string) (string, error) {
 // leave the modification time unchanged; two seconds covers FAT, the coarsest filesystem ~/.claude is likely on.
 const settledRecordAge = 2 * time.Second
 
-// CurrentHash returns the SHA-256 of the file at fullPath. It returns record's hash without reading the file when
-// the file's size and modification time still equal the recorded ones and the record was made (record.Uploaded,
-// set when the file was last synced) more than settledRecordAge after that modification time. Otherwise, and for a
-// nil record, it reads and hashes the file.
-func CurrentHash(fullPath string, record *FileState) (string, error) {
-	if record != nil && record.Hash != "" && record.Uploaded.Sub(record.ModTime) > settledRecordAge {
-		info, err := os.Stat(fullPath)
-		if err != nil {
-			return "", err
-		}
-		if info.Size() == record.Size && info.ModTime().Equal(record.ModTime) {
-			return record.Hash, nil
-		}
+// isSettled reports whether record's hash comes from a read that began more than settledRecordAge after the
+// recorded modification time: when the file was last synced (Uploaded) or when CurrentHash last confirmed it
+// (HashVerifiedAt). Any write after such a read leaves a later modification time.
+func (record *FileState) isSettled() bool {
+	return record.Uploaded.Sub(record.ModTime) > settledRecordAge || record.HashVerifiedAt.Sub(record.ModTime) > settledRecordAge
+}
+
+// CurrentHash returns the SHA-256 of the file at fullPath, which the state records under relativePath. It returns
+// the recorded hash without reading the file when the file's size and modification time still equal the recorded
+// ones and the record is settled. Otherwise, and when there is no record, it reads and hashes the file.
+//
+// A pulled file is recorded moments after it is written, so its record is not settled. When the hash read here
+// equals the recorded one and the read began more than settledRecordAge after the file's modification time, the
+// record takes the file's size and modification time with HashVerifiedAt set to that moment, which settles it; the
+// next Save keeps that, so a later run does not read the file again.
+func (s *SyncState) CurrentHash(relativePath, fullPath string) (string, error) {
+	record := s.GetFile(relativePath)
+	if record == nil || record.Hash == "" {
+		return HashFile(fullPath)
 	}
-	return HashFile(fullPath)
+	readStart := time.Now()
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		return "", err
+	}
+	if info.Size() == record.Size && info.ModTime().Equal(record.ModTime) && record.isSettled() {
+		return record.Hash, nil
+	}
+	hash, err := HashFile(fullPath)
+	if err != nil {
+		return "", err
+	}
+	if hash == record.Hash && readStart.Sub(info.ModTime()) > settledRecordAge {
+		s.recordHashVerified(relativePath, record, info, readStart)
+	}
+	return hash, nil
+}
+
+// recordHashVerified replaces relativePath's record with a copy describing info, verified at verifiedAt, unless
+// the record was replaced since CurrentHash read it. Callers may still hold the old record, so it is not changed.
+func (s *SyncState) recordHashVerified(relativePath string, record *FileState, info os.FileInfo, verifiedAt time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Files[relativePath] != record {
+		return
+	}
+	verified := *record
+	verified.Size = info.Size()
+	verified.ModTime = info.ModTime()
+	verified.HashVerifiedAt = verifiedAt
+	s.Files[relativePath] = &verified
+	s.hasUnsavedVerifications = true
+}
+
+// HasUnsavedVerifications reports whether CurrentHash updated a record that Save has not written yet.
+func (s *SyncState) HasUnsavedVerifications() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hasUnsavedVerifications
 }
 
 // isWithin reports whether target is root itself or lives underneath it.
@@ -432,7 +483,7 @@ func (s *SyncState) DetectChanges(claudeDir string, syncPaths []string, excludeF
 	for relPath, info := range localFiles {
 		fullPath := filepath.Join(claudeDir, relPath)
 		existing := s.GetFile(relPath)
-		hash, err := CurrentHash(fullPath, existing)
+		hash, err := s.CurrentHash(relPath, fullPath)
 		if err != nil {
 			return nil, fmt.Errorf("failed to hash %s: %w", relPath, err)
 		}
