@@ -1,0 +1,2 @@
+# Store and check out every file byte for byte: the macOS script keeps LF line endings on Windows.
+* -text
