@@ -29,6 +29,11 @@ They cover:
   or the record was made within two seconds of that modification time (`SyncState.CurrentHash`). A pulled file is
   recorded that way, so it is read once more; when its content still matches, its record gets `hash_verified_at`,
   which push and pull save. Push records the hash of the bytes it uploaded.
+- **rebuild-history reads only new session lines** (`internal/sync/history.go`, `session_prompt_cache.go`,
+  `cmd/claude-sync/main.go`): the prompts found in each session file are kept in
+  `~/.claude-sync/session-prompts.json` with where they end, and a rebuild reads only lines added since. A file
+  that shrank, changed at the same size or no longer matches its start and end fingerprints is read in full.
+  Bump `sessionPromptRulesVersion` whenever the rules that find a prompt in a line change.
 - **The ccsync wrapper** (`ccsync/`): bash and PowerShell copies, their tests, `.gitattributes`, `.npmignore`.
   It runs claude-sync, then antigravity-sync.
 - **antigravity-sync** (`antigravity-sync/`): syncs Antigravity conversations through the same bucket, converting
@@ -67,10 +72,11 @@ Run these in the repository on one machine.
    ```
    If git stops on a conflict: fix the file, `git add <file>`, then `git rebase --continue`.
    `git rebase --abort` returns everything to how it was. Conflicts are most likely in
-   `internal/sync/paths.go`, `internal/sync/state.go` and `internal/sync/sync.go`, where upstream's path mapping
-   and change detection meet this fork's drive-letter, junction and recorded-hash changes. Keep upstream's change
-   and re-apply the fork's on top of it; any new place upstream compares a file with its record should call
-   `SyncState.CurrentHash` rather than `HashFile`.
+   `internal/sync/paths.go`, `internal/sync/state.go`, `internal/sync/sync.go` and `internal/sync/history.go`,
+   where upstream's path mapping, change detection and history rebuild meet this fork's drive-letter, junction,
+   recorded-hash and prompt-cache changes. Keep upstream's change and re-apply the fork's on top of it; any new
+   place upstream compares a file with its record should call `SyncState.CurrentHash` rather than `HashFile`, and
+   a change to how upstream finds prompts in a session line needs `sessionPromptRulesVersion` bumped.
 4. **Test.** See "Testing on Windows" below. Compare against a clean run of the release tag: the same tests may
    fail on both, none may fail only on `main`. The root `go test ./...` does not include antigravity-sync, which
    is a separate module; if it no longer compiles, adapt its calls to the changed claude-sync package.

@@ -135,7 +135,7 @@ func TestEntriesFromSessionFile(t *testing.T) {
 	}
 	writeLines(t, path, lines)
 
-	entries, err := entriesFromSessionFile(path)
+	entries, err := allPromptsInSessionFile(path)
 	if err != nil {
 		t.Fatalf("entriesFromSessionFile: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestEntriesFromSessionFile_SessionIDFallsBackToFilename(t *testing.T) {
 	writeLines(t, path, []string{
 		`{"type":"user","timestamp":"2026-07-20T02:04:21.914Z","message":{"content":"no session id line"}}`,
 	})
-	entries, err := entriesFromSessionFile(path)
+	entries, err := allPromptsInSessionFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestRebuildHistory_MergesPreservesSortsBacksUp(t *testing.T) {
 		`{"type":"user","sessionId":"S1","timestamp":"2026-07-20T00:00:05.000Z","cwd":"/home/me/proj","message":{"content":"recovered prompt"}}`,
 	})
 
-	res, err := RebuildHistory(claudeDir)
+	res, err := RebuildHistory(claudeDir, "")
 	if err != nil {
 		t.Fatalf("RebuildHistory: %v", err)
 	}
@@ -253,7 +253,7 @@ func TestRebuildHistory_DedupStraddlesTimeBoundary(t *testing.T) {
 		`{"type":"user","sessionId":"S1","timestamp":"2026-07-20T00:02:01.000Z","cwd":"/p","message":{"content":"same prompt"}}`,
 	})
 
-	if _, err := RebuildHistory(claudeDir); err != nil {
+	if _, err := RebuildHistory(claudeDir, ""); err != nil {
 		t.Fatal(err)
 	}
 	entries := readHistoryRaw(t, claudeDir)
@@ -270,7 +270,7 @@ func TestRebuildHistory_PreservesDuplicateExistingLines(t *testing.T) {
 		`{"display":"y","pastedContents":{},"timestamp":1784505600000,"project":"/p","sessionId":"S1"}`,
 		`{"display":"y","pastedContents":{},"timestamp":1784505610000,"project":"/p","sessionId":"S1"}`,
 	})
-	res, err := RebuildHistory(claudeDir)
+	res, err := RebuildHistory(claudeDir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestRebuildHistory_PreservesEmptyDisplayEntries(t *testing.T) {
 	real := `{"display":"real","pastedContents":{},"timestamp":1784505601000,"project":"/p","sessionId":"S1"}`
 	writeLines(t, filepath.Join(claudeDir, HistoryFile), []string{empty, real})
 
-	res, err := RebuildHistory(claudeDir)
+	res, err := RebuildHistory(claudeDir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestRebuildHistory_PreservesEmptyDisplayEntries(t *testing.T) {
 
 func TestRebuildHistory_GracefulWhenNothingToDo(t *testing.T) {
 	claudeDir := t.TempDir() // no history.jsonl, no projects/
-	res, err := RebuildHistory(claudeDir)
+	res, err := RebuildHistory(claudeDir, "")
 	if err != nil {
 		t.Fatalf("expected graceful no-op, got error: %v", err)
 	}
@@ -320,6 +320,15 @@ func TestRebuildHistory_GracefulWhenNothingToDo(t *testing.T) {
 }
 
 // --- helpers ---
+
+// allPromptsInSessionFile reads a whole session file, including an unfinished last line.
+func allPromptsInSessionFile(path string) ([]HistoryEntry, error) {
+	read, err := readSessionFile(path, 0)
+	if err != nil {
+		return nil, err
+	}
+	return append(read.completePrompts, read.trailingPrompts...), nil
+}
 
 func writeLines(t *testing.T, path string, lines []string) {
 	t.Helper()

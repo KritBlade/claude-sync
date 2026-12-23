@@ -46,7 +46,8 @@ Layered, with a pluggable storage abstraction:
 ~/.claude-sync/         # tool's own state (perms 0600/0700)
 ├── config.yaml         # storage + encryption config
 ├── age-key.txt         # encryption identity (derived or random)
-└── state.json          # per-file hash/size/mtime + last push/pull times
+├── state.json          # per-file hash/size/mtime + last push/pull times
+└── session-prompts.json  # prompts found in each session file, so rebuild-history reads only new lines
 
 ~/.claude/              # what gets synced (see config.SyncPaths)
 ```

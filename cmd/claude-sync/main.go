@@ -1838,7 +1838,11 @@ full history can always be rebuilt from them.
 
 Existing entries are preserved as-is; recovered entries are merged in,
 deduplicated, and sorted by timestamp. The previous file is kept as
-history.jsonl.bak.`,
+history.jsonl.bak.
+
+The prompts found in each session file are kept in
+~/.claude-sync/session-prompts.json, so a later rebuild reads only the lines
+added since.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runHistoryRebuild()
 		},
@@ -1852,13 +1856,22 @@ func runHistoryRebuild() error {
 	if err != nil {
 		return err
 	}
-	result, err := sync.RebuildHistory(claudeDir)
+	configDir, err := config.ConfigDirPathE()
 	if err != nil {
 		return err
+	}
+	result, err := sync.RebuildHistory(claudeDir, filepath.Join(configDir, sync.SessionPromptCacheFile))
+	if err != nil {
+		return err
+	}
+	for _, warning := range result.Warnings {
+		printWarning("Warning: " + warning)
 	}
 	recovered := result.Merged - result.Existing
 	printSuccess(fmt.Sprintf("Rebuilt history.jsonl: %d entries (%d existing + %d recovered from sessions)",
 		result.Merged, result.Existing, recovered))
+	printInfo(fmt.Sprintf("session files: %d read in full, %d read from where the last rebuild stopped, %d unchanged",
+		result.SessionFilesReadInFull, result.SessionFilesContinued, result.SessionFilesUnchanged))
 	return nil
 }
 

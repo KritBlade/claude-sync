@@ -55,6 +55,14 @@ type RebuildHistoryResult struct {
 	Existing      int // valid entries already in history.jsonl
 	Reconstructed int // entries recovered from session files
 	Merged        int // entries written after dedup
+
+	SessionFilesReadInFull int // session files read from the start
+	SessionFilesContinued  int // session files read from where the last rebuild stopped
+	SessionFilesUnchanged  int // session files taken from the prompt cache; only an unfinished last line is read
+
+	// Warnings describe what the rebuild could not do (an unreadable session file, a prompt cache it could not
+	// load or save); none of them stops it. The caller reports them.
+	Warnings []string
 }
 
 // RebuildHistory reconstructs history.jsonl by merging its current entries with
@@ -63,7 +71,12 @@ type RebuildHistoryResult struct {
 // payloads. The previous file is backed up to history.jsonl.bak and the new
 // file is written atomically. When there is nothing to write (no history and no
 // recoverable prompts) the file is left untouched.
-func RebuildHistory(claudeDir string) (*RebuildHistoryResult, error) {
+//
+// promptCachePath names the file that keeps the prompts found in each session
+// file, so a later rebuild reads only the lines added since (see
+// sessionPromptCache). An empty path reads every session file in full and keeps
+// no cache.
+func RebuildHistory(claudeDir, promptCachePath string) (*RebuildHistoryResult, error) {
 	historyPath := filepath.Join(claudeDir, HistoryFile)
 	result := &RebuildHistoryResult{}
 
@@ -73,11 +86,17 @@ func RebuildHistory(claudeDir string) (*RebuildHistoryResult, error) {
 	}
 	result.Existing = len(existing)
 
-	reconstructed, err := reconstructHistoryEntries(filepath.Join(claudeDir, "projects"))
+	cache := loadSessionPromptCache(promptCachePath, result)
+	reconstructed, err := cache.collectPrompts(filepath.Join(claudeDir, "projects"), result)
 	if err != nil {
 		return nil, err
 	}
 	result.Reconstructed = len(reconstructed)
+	if promptCachePath != "" {
+		if err := cache.save(promptCachePath); err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("could not save %s, so the next rebuild reads every session file in full: %v", promptCachePath, err))
+		}
+	}
 
 	// Every existing line is kept verbatim (preserving exact text, pasted
 	// contents, and unknown fields). Reconstructed entries are added only when
@@ -180,39 +199,6 @@ func loadHistoryLines(historyPath string) ([]existingLine, error) {
 	return lines, nil
 }
 
-func reconstructHistoryEntries(projectsDir string) ([]HistoryEntry, error) {
-	projects, err := os.ReadDir(projectsDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("failed to read %s: %w", projectsDir, err)
-	}
-
-	var entries []HistoryEntry
-	for _, project := range projects {
-		if !project.IsDir() {
-			continue
-		}
-		projectDir := filepath.Join(projectsDir, project.Name())
-		sessions, err := os.ReadDir(projectDir)
-		if err != nil {
-			continue
-		}
-		for _, session := range sessions {
-			if session.IsDir() || !strings.HasSuffix(session.Name(), ".jsonl") {
-				continue
-			}
-			fileEntries, err := entriesFromSessionFile(filepath.Join(projectDir, session.Name()))
-			if err != nil {
-				continue // one unreadable session file must not abort the rebuild
-			}
-			entries = append(entries, fileEntries...)
-		}
-	}
-	return entries, nil
-}
-
 // sessionLine is the subset of a session-file line needed for reconstruction.
 type sessionLine struct {
 	Type        string `json:"type"`
@@ -226,48 +212,71 @@ type sessionLine struct {
 	} `json:"message"`
 }
 
-func entriesFromSessionFile(path string) ([]HistoryEntry, error) {
+// promptFromSessionLine returns the history entry for one session-file line, or false when the line is not a
+// prompt the user typed. fallbackSessionID is used when the line names no session.
+func promptFromSessionLine(line []byte, fallbackSessionID string) (HistoryEntry, bool) {
+	var sl sessionLine
+	if json.Unmarshal(line, &sl) != nil {
+		return HistoryEntry{}, false
+	}
+	if sl.Type != "user" || sl.IsMeta || sl.IsSidechain {
+		return HistoryEntry{}, false
+	}
+	display, ok := extractDisplay(sl.Message.Content)
+	if !ok {
+		return HistoryEntry{}, false
+	}
+	ts, err := time.Parse(time.RFC3339Nano, sl.Timestamp)
+	if err != nil {
+		return HistoryEntry{}, false
+	}
+	sessionID := sl.SessionID
+	if sessionID == "" {
+		sessionID = fallbackSessionID
+	}
+	return HistoryEntry{
+		Display:        display,
+		PastedContents: json.RawMessage("{}"),
+		Timestamp:      ts.UnixMilli(),
+		Project:        sl.Cwd,
+		SessionID:      sessionID,
+	}, true
+}
+
+// sessionFileRead is what readSessionFile found between its start offset and the end of a session file.
+type sessionFileRead struct {
+	completePrompts []HistoryEntry // from lines ended by a newline
+	trailingPrompts []HistoryEntry // from a last line with no newline yet, which may still be being written
+	completeEnd     int64          // offset just past the last newline: where a later read can continue
+}
+
+// readSessionFile reads the prompts in the session file at path from startOffset, which must be 0 or the start of
+// a line, to the end of the file.
+func readSessionFile(path string, startOffset int64) (sessionFileRead, error) {
+	read := sessionFileRead{completeEnd: startOffset}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return read, err
 	}
 	defer func() { _ = f.Close() }()
+	if _, err := f.Seek(startOffset, io.SeekStart); err != nil {
+		return read, err
+	}
 
 	fallbackSessionID := strings.TrimSuffix(filepath.Base(path), ".jsonl")
-
-	var entries []HistoryEntry
-	err = forEachLine(f, func(line []byte) {
-		var sl sessionLine
-		if json.Unmarshal(line, &sl) != nil {
-			return
-		}
-		if sl.Type != "user" || sl.IsMeta || sl.IsSidechain {
-			return
-		}
-		display, ok := extractDisplay(sl.Message.Content)
+	completeLength, err := scanLines(f, func(line []byte, isTerminated bool) {
+		entry, ok := promptFromSessionLine(line, fallbackSessionID)
 		if !ok {
 			return
 		}
-		ts, err := time.Parse(time.RFC3339Nano, sl.Timestamp)
-		if err != nil {
-			return
+		if isTerminated {
+			read.completePrompts = append(read.completePrompts, entry)
+		} else {
+			read.trailingPrompts = append(read.trailingPrompts, entry)
 		}
-		sessionID := sl.SessionID
-		if sessionID == "" {
-			sessionID = fallbackSessionID
-		}
-		entries = append(entries, HistoryEntry{
-			Display:        display,
-			PastedContents: json.RawMessage("{}"),
-			Timestamp:      ts.UnixMilli(),
-			Project:        sl.Cwd,
-			SessionID:      sessionID,
-		})
 	})
-	if err != nil {
-		return nil, err
-	}
-	return entries, nil
+	read.completeEnd = startOffset + completeLength
+	return read, err
 }
 
 // extractDisplay derives what the user typed from a user message's content
@@ -388,12 +397,21 @@ func writeHistoryFile(historyPath string, entries []mergedEntry) error {
 // maxHistoryLineBytes per line. Longer lines (e.g. large tool-result payloads,
 // never prompts) are drained and skipped so memory stays bounded.
 func forEachLine(r io.Reader, fn func(line []byte)) error {
+	_, err := scanLines(r, func(line []byte, _ bool) { fn(line) })
+	return err
+}
+
+// scanLines is forEachLine that also tells fn whether a newline ended the line (only the last line can lack one)
+// and returns how many bytes it read up to and including the last newline, skipped long lines included.
+func scanLines(r io.Reader, fn func(line []byte, isTerminated bool)) (int64, error) {
 	br := bufio.NewReaderSize(r, 64*1024)
+	var readLength, completeLength int64
 	for {
 		var line []byte
 		tooLong := false
 		for {
 			chunk, err := br.ReadSlice('\n')
+			readLength += int64(len(chunk))
 			if !tooLong && len(line)+len(chunk) > maxHistoryLineBytes {
 				tooLong = true
 				line = nil
@@ -407,17 +425,18 @@ func forEachLine(r io.Reader, fn func(line []byte)) error {
 			if err == io.EOF {
 				if !tooLong {
 					if t := strings.TrimSpace(string(line)); t != "" {
-						fn([]byte(t))
+						fn([]byte(t), false)
 					}
 				}
-				return nil
+				return completeLength, nil
 			}
 			if err != nil {
-				return err
+				return completeLength, err
 			}
+			completeLength = readLength
 			if !tooLong {
 				if t := strings.TrimSpace(string(line)); t != "" {
-					fn([]byte(t))
+					fn([]byte(t), true)
 				}
 			}
 			break
