@@ -34,6 +34,10 @@ They cover:
   `~/.claude-sync/session-prompts.json` with where they end, and a rebuild reads only lines added since. A file
   that shrank, changed at the same size or no longer matches its start and end fingerprints is read in full.
   Bump `sessionPromptRulesVersion` whenever the rules that find a prompt in a line change.
+- **Conflict resolution records the cloud's version** (`internal/sync/conflict_resolution.go`,
+  `cmd/claude-sync/main.go`): `claude-sync conflicts` records the resolved file under its normal state key
+  (`StateKey`; on Windows it wrote a second, backslashed key) and as holding the version the conflict copy saved,
+  so keeping local uploads it on the next push and keeping remote uploads nothing.
 - **The ccsync wrapper** (`ccsync/`): bash and PowerShell copies, their tests, `.gitattributes`, `.npmignore`.
   It runs claude-sync, then antigravity-sync.
 - **antigravity-sync** (`antigravity-sync/`): syncs Antigravity conversations through the same bucket, converting
@@ -160,6 +164,10 @@ git fetch upstream --tags
 - Four tests expect Unix file modes and fail on Windows, upstream's tree included:
   `TestCreateBackupSetsRestrictivePermissions`, `TestSaveFilePermissions`, `TestCrossDeviceSessionSync` and
   `TestPullSetsRestrictivePermissions`.
+- On a PC whose antivirus scans files as they are written, a few runs in a hundred fail with
+  `TempDir RemoveAll cleanup: ... The directory is not empty`: the test's checks passed, and deleting its
+  temporary folder failed while the scanner still held a file. Rerun the test; only a failure of its own checks
+  counts. Upstream's tree fails the same way.
 - `gofmt -l .` lists every file because the checkout has CRLF line endings. Check the committed content instead:
   `git show HEAD:<file> | gofmt -l`.
 

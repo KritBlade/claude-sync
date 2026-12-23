@@ -1441,6 +1441,8 @@ func conflictsCmd() *cobra.Command {
 
 When both local and remote files change, the remote version is saved
 as a .conflict file. Use this command to review and resolve them.
+Keeping local deletes the .conflict file, and the next push uploads the
+local version; keeping remote moves the .conflict file over the local one.
 
 Examples:
   claude-sync conflicts              # Interactive resolution
@@ -1538,31 +1540,17 @@ func batchResolveConflicts(conflicts []conflictFile, keep string, claudeDir stri
 		return fmt.Errorf("--keep must be 'local' or 'remote'")
 	}
 
+	isKeepingRemote := keep == "remote"
 	resolved := 0
 	for _, c := range conflicts {
-		if keep == "local" {
-			// Delete conflict file, keep local
-			if err := os.Remove(c.ConflictPath); err != nil {
-				fmt.Printf("%s✗%s Failed to remove %s: %v\n", colorYellow, colorReset, c.ConflictPath, err)
-				continue
-			}
-			fmt.Printf("%s✓%s Kept local: %s\n", colorGreen, colorReset, filepath.Base(c.OriginalPath))
-		} else {
-			// Replace local with conflict, delete conflict
-			if err := os.Rename(c.ConflictPath, c.OriginalPath); err != nil {
-				fmt.Printf("%s✗%s Failed to replace %s: %v\n", colorYellow, colorReset, c.OriginalPath, err)
-				continue
-			}
-			fmt.Printf("%s✓%s Kept remote: %s\n", colorGreen, colorReset, filepath.Base(c.OriginalPath))
+		if err := state.ResolveConflict(claudeDir, c.OriginalPath, c.ConflictPath, isKeepingRemote); err != nil {
+			fmt.Printf("%s✗%s Failed to resolve %s: %v\n", colorYellow, colorReset, c.OriginalPath, err)
+			continue
 		}
-
-		// Update state with the resolved file's hash
-		relPath, _ := filepath.Rel(claudeDir, c.OriginalPath)
-		if info, err := os.Stat(c.OriginalPath); err == nil {
-			if hash, err := sync.HashFile(c.OriginalPath); err == nil {
-				state.UpdateFile(relPath, info, hash)
-				state.MarkUploaded(relPath)
-			}
+		if isKeepingRemote {
+			fmt.Printf("%s✓%s Kept remote: %s\n", colorGreen, colorReset, filepath.Base(c.OriginalPath))
+		} else {
+			fmt.Printf("%s✓%s Kept local: %s\n", colorGreen, colorReset, filepath.Base(c.OriginalPath))
 		}
 		resolved++
 	}
@@ -1618,35 +1606,19 @@ func interactiveResolveConflicts(conflicts []conflictFile, claudeDir string, sta
 
 			switch input {
 			case "l", "local":
-				// Keep local, delete conflict
-				if err := os.Remove(c.ConflictPath); err != nil {
+				if err := state.ResolveConflict(claudeDir, c.OriginalPath, c.ConflictPath, false); err != nil {
 					fmt.Printf("        %s✗%s Error: %v\n", colorYellow, colorReset, err)
 				} else {
-					fmt.Printf("        %s✓%s Kept local version\n\n", colorGreen, colorReset)
-					// Update state with the kept file's hash
-					if info, err := os.Stat(c.OriginalPath); err == nil {
-						if hash, err := sync.HashFile(c.OriginalPath); err == nil {
-							state.UpdateFile(relOriginal, info, hash)
-							state.MarkUploaded(relOriginal)
-						}
-					}
+					fmt.Printf("        %s✓%s Kept local version; the next push uploads it\n\n", colorGreen, colorReset)
 					resolved++
 				}
 				break promptLoop
 
 			case "r", "remote":
-				// Replace local with conflict
-				if err := os.Rename(c.ConflictPath, c.OriginalPath); err != nil {
+				if err := state.ResolveConflict(claudeDir, c.OriginalPath, c.ConflictPath, true); err != nil {
 					fmt.Printf("        %s✗%s Error: %v\n", colorYellow, colorReset, err)
 				} else {
 					fmt.Printf("        %s✓%s Replaced with remote version\n\n", colorGreen, colorReset)
-					// Update state with the new file's hash
-					if info, err := os.Stat(c.OriginalPath); err == nil {
-						if hash, err := sync.HashFile(c.OriginalPath); err == nil {
-							state.UpdateFile(relOriginal, info, hash)
-							state.MarkUploaded(relOriginal)
-						}
-					}
 					resolved++
 				}
 				break promptLoop
